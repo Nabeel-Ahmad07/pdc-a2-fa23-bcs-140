@@ -10,21 +10,29 @@ REPO=https://github.com/Nabeel-Ahmad07/pdc-a2-fa23-bcs-140
 export DEBIAN_FRONTEND=noninteractive
 
 # --- swap (Docker build of torch + Jenkins + app on a small VM)
-fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
-echo '/swapfile none swap sw 0 0' >> /etc/fstab
+if ! swapon --show | grep -q /swapfile; then
+  fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
 
 apt-get update
 apt-get install -y ca-certificates curl git python3 python3-pip fontconfig openjdk-21-jre-headless
 
 # --- Docker
-curl -fsSL https://get.docker.com | sh
+command -v docker || curl -fsSL https://get.docker.com | sh
 systemctl enable --now docker
 
 # --- Jenkins LTS (setup wizard disabled; configured below)
-curl -fsSL -o /usr/share/keyrings/jenkins-keyring.asc https://pkg.jenkins.io/debian-stable/jenkins.io-2023.key
-echo "deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/" > /etc/apt/sources.list.d/jenkins.list
+# Jenkins rotated its repo signing key; take the current one from the Ubuntu keyserver
+rm -f /usr/share/keyrings/jenkins-keyring.asc
+export GNUPGHOME=$(mktemp -d)
+gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys 7198F4B714ABFC68 \
+  || curl -fsSL https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key | gpg --batch --import
+gpg --batch --export 7198F4B714ABFC68 > /usr/share/keyrings/jenkins-keyring.gpg
+test -s /usr/share/keyrings/jenkins-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/jenkins-keyring.gpg] https://pkg.jenkins.io/debian-stable binary/" > /etc/apt/sources.list.d/jenkins.list
 apt-get update && apt-get install -y jenkins
-systemctl stop jenkins
+systemctl stop jenkins || true
 usermod -aG docker jenkins
 mkdir -p /etc/systemd/system/jenkins.service.d
 cat > /etc/systemd/system/jenkins.service.d/override.conf <<'EOF'
