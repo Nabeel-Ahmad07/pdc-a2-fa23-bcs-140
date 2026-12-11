@@ -1,0 +1,7 @@
+model/
+.build/
+__pycache__/
+*.pt
+train.txt
+test.txt
+kaggle.json
