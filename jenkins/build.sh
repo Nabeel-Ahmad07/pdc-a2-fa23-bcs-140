@@ -16,7 +16,28 @@ APP_URL="${APP_URL:-http://localhost:8000}"
 APP_PORT="${APP_PORT:-8000}"
 WORK="$WORKSPACE/.build"
 export PATH="$HOME/.local/bin:$PATH"
+# new-style Kaggle tokens (KGAT_...) are read from KAGGLE_API_TOKEN
+case "${KAGGLE_KEY:-}" in KGAT_*) export KAGGLE_API_TOKEN="$KAGGLE_KEY";; esac
+MODE="${MODE:-retrain}"            # retrain (webhook job) | bootstrap (first training + first deploy)
+VERSION_TAG="${VERSION_TAG:-build-${BUILD_NUMBER}}"
+POLL_LIMIT="${POLL_LIMIT:-2400}"   # 40 min for retrains
 rm -rf "$WORK" && mkdir -p "$WORK"
+
+ensure_dataset() {  # create a private dataset with a placeholder file if it does not exist yet
+  if ! kaggle datasets files "$1" >/dev/null 2>&1; then
+    mkdir -p "$WORK/init-$2"; echo "placeholder" > "$WORK/init-$2/README.txt"
+    printf '{"title": "%s", "id": "%s", "licenses": [{"name": "CC0-1.0"}]}' "$2" "$1" > "$WORK/init-$2/dataset-metadata.json"
+    kaggle datasets create -p "$WORK/init-$2"
+    for i in $(seq 1 60); do kaggle datasets status "$1" 2>&1 | grep -qi ready && break; sleep 10; done
+  fi
+}
+
+if [ "$MODE" = bootstrap ]; then
+  echo "== BOOTSTRAP: create Kaggle datasets (if needed) and run the FIRST full training"
+  ensure_dataset "$BATCH_DS" "pdc-a2-${ROLL}-batches"
+  ensure_dataset "$CKPT_DS" "pdc-a2-${ROLL}-checkpoint"
+  POLL_LIMIT=7200; VERSION_TAG=build-0
+else
 
 echo "== (1) look for a new data batch in the latest commit"
 git log -1 --oneline
@@ -43,12 +64,14 @@ for i in $(seq 1 60); do
   sleep 10
 done
 
-echo "== (2) start retraining on Kaggle (GPU T4 x2)"
+fi
+
+echo "== (2) start training on Kaggle (GPU T4 x2)"
 cp -r "$WORKSPACE/kaggle" "$WORK/kernel"
 sed -i "s/KAGGLE_USER/${KAGGLE_USERNAME}/g" "$WORK/kernel/kernel-metadata.json"
 kaggle kernels push -p "$WORK/kernel" --accelerator NvidiaTeslaT4
 
-echo "== (3) poll kernel status (40-minute timeout)"
+echo "== (3) poll kernel status ($((POLL_LIMIT / 60))-minute timeout)"
 START=$(date +%s); SEEN_RUNNING=0
 while true; do
   S=$(kaggle kernels status "$KERNEL" 2>&1 | tail -n 1)
@@ -64,7 +87,7 @@ while true; do
   # 'complete' right after a push may still be the PREVIOUS run, so only trust it
   # once the new run was seen queued/running (or after 5 minutes).
   if echo "$S" | grep -qi complete && { [ $SEEN_RUNNING = 1 ] || [ $EL -gt 300 ]; }; then break; fi
-  if [ $EL -gt 2400 ]; then echo "TIMEOUT: Kaggle run took longer than 40 minutes"; exit 1; fi
+  if [ $EL -gt $POLL_LIMIT ]; then echo "TIMEOUT: Kaggle run took longer than $((POLL_LIMIT / 60)) minutes"; exit 1; fi
   sleep 30
 done
 
@@ -80,7 +103,7 @@ OLD_ACC=$(curl -s --max-time 15 "$APP_URL/accuracy" | python3 -c "import sys,jso
 echo "new accuracy = $NEW_ACC   running app accuracy = $OLD_ACC"
 
 if python3 -c "import sys; sys.exit(0 if float('$NEW_ACC') > float('$OLD_ACC') else 1)"; then
-  VERSION="build-${BUILD_NUMBER}"
+  VERSION="$VERSION_TAG"
   python3 - "$WORK/out/metrics.json" "$VERSION" <<'PY'
 import json, sys
 p, v = sys.argv[1], sys.argv[2]
