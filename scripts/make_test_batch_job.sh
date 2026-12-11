@@ -13,8 +13,10 @@ for f in classes.txt train.txt test.txt; do
     rm -f "$D/meta/$f.zip"
   fi
 done
-ls -la "$D/meta"
-python3 split.py config/FA23-BCS-140.json "$D" "$D"
+# kaggle may keep the dataset's folder layout: find the folder that holds meta/classes.txt
+FOOD=$(dirname "$(dirname "$(find "$D" -name classes.txt | head -n 1)")")
+echo "food-101 meta found under: $FOOD"; ls -la "$FOOD/meta"
+python3 split.py config/FA23-BCS-140.json "$FOOD" "$D"
 python3 scripts/make_test_batch.py "$D/train.txt" "$D/batch_test01.csv" "${ROWS:-300}"
 echo "=====CSV-BEGIN====="
 cat "$D/batch_test01.csv"
