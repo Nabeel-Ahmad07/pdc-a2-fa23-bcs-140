@@ -15,6 +15,7 @@ if ! swapon --show | grep -q /swapfile; then
   echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
+rm -f /etc/apt/sources.list.d/jenkins.list   # stale entry from an earlier run
 apt-get update
 apt-get install -y ca-certificates curl git python3 python3-pip fontconfig openjdk-21-jre-headless
 
